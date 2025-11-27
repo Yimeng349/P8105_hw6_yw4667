@@ -1,0 +1,67 @@
+---
+title: "Untitled"
+output: github_document
+date: "2025-11-27"
+---
+
+```{r}
+library(tidyverse)
+```
+
+## Problem 1
+```{r}
+homicides =
+  read_csv("./data/homicide-data.csv") %>%  
+  mutate(
+    city_state = paste(city,state,sep = ","),
+    solved = ifelse(disposition == "Closed by arrest",1,0)
+  ) %>% 
+  filter(!city_state %in% c("Dallas,TX","Phoenix,AZ","Kansas City,MO","Tulsa,AL")) %>% 
+  filter(victim_race %in% c("White","Black")) %>% 
+  mutate(victim_age = as.numeric(victim_age))
+```
+
+```{r}
+bal =
+  homicides %>% 
+  filter(city_state == "Baltimore,MD") 
+
+bal_glm =
+  glm(solved ~ victim_age + victim_sex + victim_race,data = bal)
+
+bal_results =
+  bal_glm %>% 
+  broom::tidy() %>% 
+  mutate(odds_ratio = exp(estimate),CI_lower = exp(estimate - 1.96 * std.error),CI_upper = exp(estimate + 1.96 * std.error)) %>% 
+  filter(term == "victim_sexMale") %>% 
+  select(term, estimate, odds_ratio, CI_lower, CI_upper)
+```
+
+```{r}
+cities_glm =
+  homicides %>% 
+  nest(data = -city_state) %>% 
+  mutate(
+    models = map(data,~glm(solved ~ victim_age + victim_sex + victim_race,data = .x)),
+  glm_tidy = map(models,~broom::tidy(.x,conf.int = TRUE))
+  ) %>% 
+  select(city_state,glm_tidy) %>% 
+  unnest(glm_tidy) %>% 
+  filter(term == "victim_sexMale") %>% 
+  mutate(odds_ratio = exp(estimate),CI_lower = exp(conf.low),CI_upper = exp(conf.high)) %>% 
+  select(city_state,term,odds_ratio, CI_lower, CI_upper)
+```
+
+```{r}
+cities_glm %>% 
+  mutate(city_state = fct_reorder(city_state,odds_ratio)) %>% 
+  ggplot(aes(x = city_state,y = odds_ratio)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = CI_lower,ymax = CI_upper)) +
+  coord_flip() +
+  labs(
+    x = "City",
+    y = "Odds Ratio"
+  ) 
+```
+
