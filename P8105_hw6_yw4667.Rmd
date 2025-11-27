@@ -6,6 +6,8 @@ date: "2025-11-27"
 
 ```{r}
 library(tidyverse)
+library(p8105.datasets)
+data("weather_df")
 ```
 
 ## Problem 1
@@ -19,6 +21,8 @@ homicides =
   filter(!city_state %in% c("Dallas,TX","Phoenix,AZ","Kansas City,MO","Tulsa,AL")) %>% 
   filter(victim_race %in% c("White","Black")) %>% 
   mutate(victim_age = as.numeric(victim_age))
+
+homicides
 ```
 
 ```{r}
@@ -35,6 +39,8 @@ bal_results =
   mutate(odds_ratio = exp(estimate),CI_lower = exp(estimate - 1.96 * std.error),CI_upper = exp(estimate + 1.96 * std.error)) %>% 
   filter(term == "victim_sexMale") %>% 
   select(term, estimate, odds_ratio, CI_lower, CI_upper)
+
+bal_results
 ```
 
 ```{r}
@@ -63,5 +69,78 @@ cities_glm %>%
     x = "City",
     y = "Odds Ratio"
   ) 
+```
+
+## Problem 2
+```{r}
+reg_model = lm(tmax ~ tmin + prcp,data = weather_df)
+set.seed(1126)
+
+bootstrap =
+  weather_df %>%
+  modelr::bootstrap(n = 5000) %>% 
+  mutate(
+    model = map(strap,~lm(tmax ~ tmin + prcp,data = .x)),
+    r_squared = map_dbl(model,~broom::glance(.x)$r.squared),
+    beta_results = map(model,~broom::tidy(.x))
+  ) %>% 
+  select(r_squared,beta_results) %>% 
+  unnest(beta_results) %>% 
+  select(r_squared,term,estimate) %>% 
+  pivot_wider(
+    names_from = term,
+    values_from = estimate
+  ) %>% 
+  janitor::clean_names() %>% 
+  mutate(beta_ratio = (tmin / prcp))
+
+bootstrap
+```
+
+```{r}
+bootstrap %>% 
+  ggplot(aes(x = r_squared)) +
+  geom_density(fill = "blue", alpha = 0.5) +
+  labs(
+    x = "R Squared",
+    y = "Density"
+  ) 
+```
+
+```{r}
+bootstrap %>% 
+  ggplot(aes(x = beta_ratio)) +
+  geom_density(fill = "red", alpha = 0.5) +
+  labs(
+    x = "β1 / β2",
+    y = "Density"
+  )
+```
+
+## Interpretation
+
+For `r_squared`, the bootstrap distribution is tightly concentrated around about 0.942, indicating that the linear model using `tmin` and `prcp` as predictors consistently explains a large proportion of the variation in `tmax`. The shape of the distribution is approximately symmetric with limited spread, suggesting that the estimate of r square is highly stable across resampled datasets.
+
+For`beta_ratio`,the bootstrap distribution exhibit a right-skewed distribution with substantial variability. Most values fall between roughly –250 and –150, indicating that changes in `tmin` have a much stronger estimated effect on `tmax` than changes in `prcp`, and that `tmin` dominates the model's predictive contribution. The wide spread reflects instability in the precipitation coefficient, which is expected because `prcp` is highly skewed and often near zero.
+
+```{r}
+ci_r_squared =
+  bootstrap %>% 
+  summarize(
+    CI_lower = quantile(r_squared, 0.025, na.rm = TRUE),
+    CI_upper = quantile(r_squared, 0.975, na.rm = TRUE)
+  )
+
+ci_r_squared
+```
+
+```{r}
+CI_beta_ratio =
+  bootstrap %>% 
+  summarize(
+    CI_lower = quantile(beta_ratio, 0.025, na.rm = TRUE),
+    CI_upper = quantile(beta_ratio, 0.975, na.rm = TRUE)
+  )
+CI_beta_ratio
 ```
 
