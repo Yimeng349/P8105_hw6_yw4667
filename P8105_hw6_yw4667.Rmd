@@ -7,6 +7,8 @@ date: "2025-11-27"
 ```{r}
 library(tidyverse)
 library(p8105.datasets)
+library(broom)
+library(modelr)
 data("weather_df")
 ```
 
@@ -144,3 +146,112 @@ CI_beta_ratio =
 CI_beta_ratio
 ```
 
+## Problem 3
+```{r}
+birthweight =
+  read_csv("./data/birthweight.csv") %>% 
+  janitor::clean_names() %>% 
+  mutate(
+    babysex = factor(babysex,levels = c(1,2),labels = c("male","female")),
+    frace = factor(frace,levels = c(1,2,3,4,8,9),labels = c("White","Black","Asian","Puerto Rican","Other","Unknown")),
+    malform = factor(malform,levels = c(0,1),labels = c("absent","present")),
+    mrace = factor(mrace,levels = c(1,2,3,4,8),labels = c("White","Black","Asian","Puerto Rican","Other")),
+  )
+
+sum(is.na(birthweight))
+```
+
+```{r}
+bwt_reg =
+  lm(bwt ~ delwt + frace + mheight + momage + mrace + ppwt + wtgain,data = birthweight)
+
+summary(bwt_reg)
+broom::glance(bwt_reg)
+broom::tidy(bwt_reg)
+```
+
+## Modeling process
+
+To model birth weight `bwt`, I selected predictors based mostly on parental biological features. 
+
+I assume several maternal physical characteristics—including pre-pregnancy weight (`ppwt`), delivery weight (`delwt`), weight gain during pregnancy (`wtgain`), height (`mheight`), and age (`momage`)—are possible determinants of fetal growth. 
+
+I also incorporated parental race (`mrace`, `frace`) to account for birth weight outcomes. 
+
+After fitting the linear model using lm(), I examined coefficient estimates, overall fit statistics, and residual patterns to evaluate model appropriateness.
+
+```{r}
+birthweight %>% 
+  modelr::add_predictions(bwt_reg) %>% 
+  modelr::add_residuals(bwt_reg) %>% 
+  ggplot(aes(x = pred,y = resid)) +
+  geom_point() +
+  geom_hline(yintercept = 0,linetype = "dashed") +
+  labs(
+    title = "Residuals vs Fitted Values",
+    x = "Fitted Values",
+    y = "Residuals"
+  )
+```
+
+```{r}
+reg_1 =
+  lm(bwt ~ blength + gaweeks,data = birthweight)
+
+reg_2 =
+  lm(bwt ~ bhead * blength * babysex,data = birthweight)
+```
+
+```{r}
+comparison =
+  birthweight %>% 
+  gather_predictions(bwt_reg,reg_1,reg_2) %>% 
+  gather_residuals(bwt_reg,reg_1,reg_2) %>% 
+  mutate(model = fct_inorder(model)) %>% 
+  ggplot(aes(x = pred,y = resid)) +
+  geom_point() +
+  facet_grid(~model)
+
+comparison
+```
+
+```{r}
+cv_df =
+  crossv_mc(birthweight,100) %>% 
+  mutate(
+    train = map(train,as_tibble),
+    test = map(test,as_tibble)
+  ) %>% 
+  mutate(
+    bwt_reg = map(train,\(df)lm(bwt ~ delwt + frace + mheight + momage + mrace + ppwt + wtgain,data = df)),
+    reg_1 = map(train,\(df)lm(bwt ~ blength + gaweeks,data = df)),
+    reg_2 = map(train,\(df)lm(bwt ~ bhead * blength * babysex,data = df))
+  ) %>% 
+  mutate(
+    rmse_bwt_reg = map2_dbl(bwt_reg,test,\(mod,df)rmse(model = mod,data = df)),
+    rmse_reg_1 = map2_dbl(reg_1,test,\(mod,df)rmse(model = mod,data = df)),
+    rmse_reg_2 = map2_dbl(reg_2,test,\(mod,df)rmse(model = mod,data = df))
+  ) %>% 
+  select(starts_with("rmse")) %>% 
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_"
+  ) %>% 
+  mutate(model = fct_inorder(model))
+```
+
+```{r}
+cv_plot =
+  cv_df %>% 
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin() +
+  labs(
+    title = "Comparison",
+    x = "Models",
+    y = "Rmse Value"
+  )
+ 
+cv_plot
+```
